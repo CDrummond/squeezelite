@@ -88,7 +88,7 @@ public class PlayerService extends MediaBrowserServiceCompat {
     private volatile AudioFocus audioFocus;
     private volatile CarConnection carConnection;
     private final Object stopLock = new Object();
-    // A pause key this soon after Android Auto connects is ignored, unless pausing on connect: the car or Android
+    // A pause key this soon after Android Auto connects is ignored: the car or Android
     // Auto sends one (seen 0.4-15 s after connect, 2026-11-04..06), which paused what a controller had just resumed.
     private static final long CAR_CONNECT_PAUSE_WINDOW_MS = 20000;
     // When Lyrion last started the player for a car connect, 0 if never
