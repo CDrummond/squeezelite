@@ -65,6 +65,8 @@ public class CarConnection {
     private boolean playing = false;
     // 0 if no session is running
     private long connectedSince = 0;
+    // When the last session ended, 0 if none has
+    private long endedAt = 0;
 
     // Not for the main thread
     public static int state(Context context) {
@@ -117,6 +119,11 @@ public class CarConnection {
         if (null!=observer) {
             schedulePoll();
         }
+    }
+
+    /** Whether a session is running, or ended less than withinMs ago. */
+    public boolean activeOrEndedWithin(long withinMs) {
+        return seenConnected || (endedAt > 0 && SystemClock.elapsedRealtime() - endedAt < withinMs);
     }
 
     public CarConnection(Context context, Runnable onSessionEnded) {
@@ -202,6 +209,7 @@ public class CarConnection {
             Utils.info("Android Auto session ended");
             seenConnected = false;
             connectedSince = 0;
+            endedAt = SystemClock.elapsedRealtime();
             schedulePoll();
             try {
                 onSessionEnded.run();
