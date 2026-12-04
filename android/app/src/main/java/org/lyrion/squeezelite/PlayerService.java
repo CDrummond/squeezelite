@@ -25,11 +25,14 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -47,6 +50,7 @@ import androidx.annotation.RequiresApi;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.ServiceCompat;
+import androidx.core.content.ContextCompat;
 import androidx.media.MediaBrowserServiceCompat;
 import androidx.media.MediaSessionManager;
 import androidx.media.session.MediaButtonReceiver;
@@ -93,6 +97,15 @@ public class PlayerService extends MediaBrowserServiceCompat {
     private static final long CAR_CONNECT_PAUSE_WINDOW_MS = 20000;
     // When Lyrion last started the player for a car connect, 0 if never
     private long carConnectingAt = 0;
+    // An output disconnect this close to an Android Auto session end is left to the Android Auto handling
+    private static final long CAR_SESSION_END_MARGIN_MS = 10000;
+    private BroadcastReceiver noisyReceiver = null;
+    // A Bluetooth headset's play/pause button sends pause or play depending on whether the phone says audio plays,
+    // and after a pause it says so for several seconds more. So a second pause press soon after one, while paused,
+    // means play. Only button presses count: a car sending pause after our own pause (Android Auto disconnect)
+    // must not start playback.
+    private static final long PAUSE_AGAIN_MEANS_PLAY_MS = 10000;
+    private long lastPauseKeyTime = 0;
     private boolean started = false;
 
     // stopService() is not enough, as Android Auto can keep the service bound and so alive
@@ -179,6 +192,9 @@ public class PlayerService extends MediaBrowserServiceCompat {
         if (!started) {
             started = true;
             startForegroundService();
+        } else {
+            // Every startForegroundService() needs a startForeground(), or Android kills the service
+            goForeground();
         }
 
         SharedPreferences prefs = Prefs.get(this);
@@ -193,7 +209,7 @@ public class PlayerService extends MediaBrowserServiceCompat {
         }
 
         connectionLostTimeout = Utils.toInt(Prefs.get(this).getString(Prefs.CONNECTION_LOST_TIMEOUT_KEY, Prefs.DEFAULT_CONNECTION_LOST_TIMEOUT), 60);
-        initialConnectionTimeout = Utils.toInt(Prefs.get(this).getString(Prefs.CONNECTION_LOST_TIMEOUT_KEY, Prefs.DEFAULT_CONNECTION_LOST_TIMEOUT), 300);
+        initialConnectionTimeout = Utils.toInt(Prefs.get(this).getString(Prefs.INITIAL_CONNECTION_TIMEOUT_KEY, Prefs.DEFAULT_INITIAL_CONNECTION_TIMEOUT), 0);
         if (null!=mediaSession) {
             MediaButtonReceiver.handleIntent(mediaSession, intent);
         }
@@ -228,12 +244,13 @@ public class PlayerService extends MediaBrowserServiceCompat {
         notificationBuilder = new NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID);
     }
 
+    // Built even without the notification permission: startForeground() must still be called (Android kills a
+    // service started with startForegroundService() otherwise, 2026-11-05), and then only the notification isn't
+    // shown.
     @SuppressLint("MissingPermission")
     private synchronized Notification updateNotification() {
         Utils.debug("");
-        if (!Utils.notificationAllowed(this, NOTIFICATION_CHANNEL_ID)) {
-            return null;
-        }
+        boolean allowed = Utils.notificationAllowed(this, NOTIFICATION_CHANNEL_ID);
         try {
             Intent intent = new Intent(this, MainActivity.class);
             intent.putExtra(MainActivity.FROM_PLAYER_SERVICE_EXTRA, true);
@@ -262,7 +279,9 @@ public class PlayerService extends MediaBrowserServiceCompat {
             notificationBuilder.addAction(new NotificationCompat.Action(R.drawable.ic_action_quit, getString(R.string.stop_player), PendingIntent.getService(this, 0, quitIntent, PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE)));
             Notification notification = notificationBuilder.build();
             Utils.debug("Build notification.");
-            notificationManager.notify(MSG_ID, notification);
+            if (allowed) {
+                notificationManager.notify(MSG_ID, notification);
+            }
             return notification;
         } catch (Exception e) {
             Utils.error("Failed to create control notification", e);
@@ -286,8 +305,26 @@ public class PlayerService extends MediaBrowserServiceCompat {
             startService(new Intent(this, PlayerService.class));
         }
 
+        goForeground(notification);
+    }
+
+    private void goForeground() {
+        if (null==notificationBuilder) {
+            return;
+        }
+        Notification notification = updateNotification();
+        if (null!=notification) {
+            goForeground(notification);
+        }
+    }
+
+    private void goForeground(Notification notification) {
         Utils.debug("ServiceCompat.startForeground");
-        ServiceCompat.startForeground(this, MSG_ID, notification, Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK : 0);
+        try {
+            ServiceCompat.startForeground(this, MSG_ID, notification, Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK : 0);
+        } catch (Exception e) {
+            Utils.error("Failed to start in the foreground", e);
+        }
     }
 
     private void stopForegroundService() {
@@ -341,6 +378,9 @@ public class PlayerService extends MediaBrowserServiceCompat {
         // After AudioFocus has set its session start callback
         if (null!=carConnection) {
             carConnection.start();
+        }
+        if (Prefs.get(this).getBoolean(Prefs.PAUSE_ON_OUTPUT_DISCONNECT_KEY, Prefs.DEFAULT_PAUSE_ON_OUTPUT_DISCONNECT)) {
+            registerNoisyReceiver();
         }
 
         if (mediaSessionCallback==null) {
@@ -397,6 +437,7 @@ public class PlayerService extends MediaBrowserServiceCompat {
                         Utils.debug("KeyCode:" + event.getKeyCode() + ", from " + caller());
                         switch (event.getKeyCode()) {
                             case KeyEvent.KEYCODE_MEDIA_PLAY:
+                                lastPauseKeyTime = 0;
                                 lib.play();
                                 return true;
                             case KeyEvent.KEYCODE_MEDIA_PAUSE: {
@@ -404,7 +445,15 @@ public class PlayerService extends MediaBrowserServiceCompat {
                                     Utils.debug("Ignoring pause on car connect");
                                     return true;
                                 }
-                                pausePlayback();
+                                long now = SystemClock.elapsedRealtime();
+                                if (!lib.isPlaying() && lastPauseKeyTime>0 && now-lastPauseKeyTime<PAUSE_AGAIN_MEANS_PLAY_MS) {
+                                    Utils.debug("Pause again while paused, so play");
+                                    lastPauseKeyTime = 0;
+                                    lib.play();
+                                } else {
+                                    lastPauseKeyTime = now;
+                                    pausePlayback();
+                                }
                                 return true;
                             }
                             case KeyEvent.KEYCODE_MEDIA_STOP:
@@ -469,6 +518,49 @@ public class PlayerService extends MediaBrowserServiceCompat {
         return CarConnection.state(this) > CarConnection.NOT_CONNECTED;
     }
 
+    // Bluetooth audio or headphones disconnected: Android is about to play through the speaker
+    private void registerNoisyReceiver() {
+        if (null!=noisyReceiver) {
+            return;
+        }
+        noisyReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()) || null==lib || !lib.isPlaying()) {
+                    return;
+                }
+                CarConnection connection = carConnection;
+                if ((null!=connection && connection.activeOrEndedWithin(CAR_SESSION_END_MARGIN_MS)) ||
+                        CarConnection.state(context) > CarConnection.NOT_CONNECTED) {
+                    Utils.debug("Audio output disconnected, left to the Android Auto handling");
+                    return;
+                }
+                Utils.info("Audio output disconnected, pausing");
+                // Android switches to the speaker about a second after this; LMS's pause may take longer to arrive
+                lib.stopOutput();
+                pausePlayback();
+            }
+        };
+        try {
+            ContextCompat.registerReceiver(this, noisyReceiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    ContextCompat.RECEIVER_NOT_EXPORTED);
+        } catch (Exception e) {
+            Utils.error("Failed to watch for audio output disconnects", e);
+            noisyReceiver = null;
+        }
+    }
+
+    private void unregisterNoisyReceiver() {
+        if (null!=noisyReceiver) {
+            try {
+                unregisterReceiver(noisyReceiver);
+            } catch (Exception e) {
+                Utils.error("Failed to stop watching for audio output disconnects", e);
+            }
+            noisyReceiver = null;
+        }
+    }
+
     private void pausePlayback() {
         cancelPendingResume();
         if (null!=lib) {
@@ -508,6 +600,7 @@ public class PlayerService extends MediaBrowserServiceCompat {
                 carConnection.release();
                 carConnection = null;
             }
+            unregisterNoisyReceiver();
             lib.stopPlayer(this);
             // A new start gets a new one, as its state (e.g. the initial power on) is per start
             lib = null;

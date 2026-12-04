@@ -3,3 +3,4 @@
 • Keep the configured server port for JSON-RPC - thanks to smellybellyy
 • Create the notification manager below Android 8 too - thanks to smellybellyy
 • Add AndroidTV launcher icon.
+• Improve playback and buffering, including an optional current and next song buffer - thanks to arigit.

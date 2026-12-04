@@ -69,7 +69,7 @@
             android:title="@string/max_bitrate_when"
             app:iconSpaceReserved="false"
             app:singleLineTitle="false"/>
-        <ListPreference
+        <org.lyrion.squeezelite.BufferPreference
             android:entries="@array/buffer"
             android:entryValues="@array/bufferAlias"
             android:key="stream_buffer"
@@ -188,6 +188,13 @@
             app:key="autostop_bt"
             app:summary="@string/autostop_bt_summary"
             app:title="@string/autostop_bt"
+            app:singleLineTitle="false"/>
+        <SwitchPreferenceCompat
+            app:iconSpaceReserved="false"
+            app:defaultValue="true"
+            app:key="pause_on_output_disconnect"
+            app:summary="@string/pause_on_output_disconnect_summary"
+            app:title="@string/pause_on_output_disconnect"
             app:singleLineTitle="false"/>
     </PreferenceCategory>
 
