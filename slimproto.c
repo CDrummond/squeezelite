@@ -134,9 +134,14 @@ static struct {
 	unsigned threshold, replay_gain, fade_secs;
 	u8_t fade_mode, invert, out_channels;
 } la_next;
+// A 'strm s' for the next track that arrived while there was no memory for the next track buffer: run once the current
+// track has been decoded, as without look-ahead (it would then have arrived after STMd).
+static u8_t held_strm[MAXBUF];
+static int held_strm_len;
 
 static void lookahead_reset(void) {
 	stream_next_discard();
+	held_strm_len = 0;
 	lookahead = LA_IDLE;
 	la_cur_done = la_next_done = false;
 	stmd_held = false;
@@ -420,6 +425,7 @@ static void process_strm(u8_t *pkt, int len) {
 				// Look-ahead: LMS flushes the next track (e.g. the queue changed). The current track is still decoded,
 				// only the next one is dropped; LMS sends the new next track at once.
 				bool disc = stream_next_discard();
+				held_strm_len = 0;
 				lookahead = LA_WAIT_NEXT;
 				la_next_done = false;
 				LOG_APP("look-ahead: next track flushed");
@@ -518,6 +524,14 @@ static void process_strm(u8_t *pkt, int len) {
 				la_next_done = false;
 			}
 			bool next = lookahead == LA_WAIT_NEXT && !local;
+			held_strm_len = 0; // a newer 'strm s' replaces a held one
+			if (next && !cont && !stream_next_alloc()) {
+				// The current track's undecoded data must stay where it is: keep this 'strm s' until it's decoded.
+				LOG_APP("look-ahead: no memory for the next track, streaming it once the current one is decoded");
+				memcpy(held_strm, pkt, len);
+				held_strm_len = len;
+				break;
+			}
 
 			autostart = strm->autostart - '0';
 
@@ -866,6 +880,7 @@ static void slimproto_run() {
 			bool _stream_disconnect = false;
 			bool _start_output = false;
 			bool _handover = false;
+			bool _held_strm = false;
 			decode_state _decode_state;
 			disconnect_code disconnect_code;
 #ifdef ANDROID
@@ -951,6 +966,7 @@ static void slimproto_run() {
 					if (decode.state == DECODE_COMPLETE && lookahead != LA_WAIT_NEXT) stmd_held = true;
 					if (decode.state == DECODE_ERROR)    _sendSTMn = true;
 					lookahead = LA_IDLE;
+					_held_strm = held_strm_len > 0;
 					if (status.stream_state == STREAMING_HTTP || status.stream_state == STREAMING_FILE) {
 						_stream_disconnect = true;
 					}
@@ -1150,6 +1166,11 @@ static void slimproto_run() {
 #if IR
 			if (_sendIR)   sendIR(ir_code, ir_ts);
 #endif
+			if (_held_strm && held_strm_len > 0) {
+				// now as without look-ahead (lookahead is LA_IDLE)
+				LOG_APP("look-ahead: current track decoded, streaming the held next track");
+				process_strm(held_strm, held_strm_len);
+			}
 		}
 	}
 }
