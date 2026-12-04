@@ -830,8 +830,6 @@ static void slimproto_run() {
 			disconnect_code disconnect_code;
 #ifdef ANDROID
 			unsigned disconnect_connection = 0;
-#endif
-#ifdef ANDROID
 			unsigned _underruns, _underrun_frames;
 #endif
 			static char header[MAX_HEADER];
