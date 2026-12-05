@@ -1035,20 +1035,32 @@ bool stream_lookahead_enabled(void) {
 	return lookahead_max != 0;
 }
 
-// The next 'strm s' is the next track while the current one is still decoded: have stream_sock() write into nextbuf.
-void stream_next_begin(void) {
+// Allocates the next track buffer if it isn't there yet. Returns false if there's no memory for it: the next track
+// can't be streamed while the current one is decoded (stream_next_begin() would leave stream_sock() writing into the
+// decoder's buffer).
+bool stream_next_alloc(void) {
+	bool ok;
 	LOCK;
 	if (!nextbuf.buf) {
 		nextbuf.buf = malloc(lookahead_base);
 		nextbuf.size = nextbuf.base_size = nextbuf.buf ? lookahead_base : 0;
 		nextbuf.wrap = nextbuf.buf + nextbuf.size;
+		nextbuf.readp = nextbuf.writep = nextbuf.buf;
 	}
+	ok = nextbuf.buf != NULL;
+	UNLOCK;
+	if (!ok) LOG_ERROR("can't allocate the next track buffer");
+	return ok;
+}
+
+// The next 'strm s' is the next track while the current one is still decoded: have stream_sock() write into nextbuf.
+// Only after stream_next_alloc() returned true.
+void stream_next_begin(void) {
+	LOCK;
 	nextbuf.readp = nextbuf.writep = nextbuf.buf;
 	if (nextbuf.buf) {
 		wbuf = &nextbuf;
 		stream.next_pending = true;
-	} else {
-		LOG_ERROR("can't allocate the next track buffer");
 	}
 	UNLOCK;
 }
