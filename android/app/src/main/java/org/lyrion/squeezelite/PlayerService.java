@@ -368,6 +368,13 @@ public class PlayerService extends MediaBrowserServiceCompat {
                 if (AndroidAutoDisconnectAction.STOP==disconnectAction) {
                     stopForegroundService();
                 } else if (AndroidAutoDisconnectAction.PAUSE==disconnectAction) {
+                    // Android has already moved the audio from Android Auto to the speaker by now (it can take a
+                    // second to see the session end): stop the output before LMS's pause comes back
+                    Library library = lib;
+                    if (null!=library && library.isPlaying()) {
+                        Utils.debug("Android Auto disconnected while playing, stopping the output at once");
+                        library.stopOutput();
+                    }
                     pausePlayback();
                 }
             });

@@ -40,6 +40,8 @@ public class AudioFocus {
     // A loss later than this into a car session is another app. Android Auto takes focus as the session
     // starts (seen: at once, and again 9s later); a podcast app started after this pauses the player.
     private static final long STARTUP_WINDOW = 15000;
+    // A focus loss this soon after a session ended still counts as Android Auto's
+    private static final long CAR_SESSION_END_MARGIN = 10000;
 
     private final Context context;
     private final AudioManager audioManager;
@@ -82,6 +84,12 @@ public class AudioFocus {
                 haveFocus = false;
                 // Only resumed later if it was playing: 'pause 0' on a stopped player starts its playlist from the top
                 boolean wasPlaying = lib.isPlaying();
+                if (wasPlaying && inOrJustAfterCarSession()) {
+                    // Android Auto takes focus as it disconnects, and Android moves the audio to the speaker a few
+                    // hundred ms later, before LMS's pause (and its fade) is done: stop the output now
+                    Utils.debug("Focus lost during an Android Auto session, stopping the output at once");
+                    lib.stopOutput();
+                }
                 lib.pause();
                 handler.removeCallbacks(reclaimTask);
                 pausedByLoss = wasPlaying && !suppressAutoResume && mayBeCarStarting();
@@ -132,6 +140,10 @@ public class AudioFocus {
         return AudioManager.MODE_RINGTONE==mode || AudioManager.MODE_IN_CALL==mode ||
                 AudioManager.MODE_IN_COMMUNICATION==mode ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && AudioManager.MODE_CALL_SCREENING==mode);
+    }
+
+    private boolean inOrJustAfterCarSession() {
+        return null!=carConnection && carConnection.activeOrEndedWithin(CAR_SESSION_END_MARGIN);
     }
 
     private boolean mayBeCarStarting() {
