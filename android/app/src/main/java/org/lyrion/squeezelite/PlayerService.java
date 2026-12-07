@@ -100,6 +100,9 @@ public class PlayerService extends MediaBrowserServiceCompat {
     // An output disconnect this close to an Android Auto session end is left to the Android Auto handling
     private static final long CAR_SESSION_END_MARGIN_MS = 10000;
     private BroadcastReceiver noisyReceiver = null;
+    private AndroidAutoDisconnectAction disconnectAction = AndroidAutoDisconnectAction.NONE;
+    // Android 13+: where media goes, for checkCarSpeaker()
+    private MediaRoute mediaRoute = null;
     // A Bluetooth headset's play/pause button sends pause or play depending on whether the phone says audio plays,
     // and after a pause it says so for several seconds more. So a second pause press soon after one, while paused,
     // means play. Only button presses count: a car sending pause after our own pause (Android Auto disconnect)
@@ -358,16 +361,24 @@ public class PlayerService extends MediaBrowserServiceCompat {
             updateNotification();
         }
         SharedPreferences prefs = Prefs.get(this);
-        AndroidAutoDisconnectAction disconnectAction = AndroidAutoDisconnectAction.forSettings(
+        disconnectAction = AndroidAutoDisconnectAction.forSettings(
                 prefs.getBoolean(Prefs.AUTOSTART_ANDROID_AUTO_KEY, false),
                 prefs.getBoolean(Prefs.PAUSE_ON_ANDROID_AUTO_DISCONNECT_KEY, false));
         boolean useAudioFocus = prefs.getBoolean(Prefs.AUDIO_FOCUS_KEY, Prefs.DEFAULT_AUDIO_FOCUS);
         // Audio focus needs it too, to tell Android Auto starting up from another app taking focus
         if (useAudioFocus || AndroidAutoDisconnectAction.NONE!=disconnectAction) {
+            AndroidAutoDisconnectAction action = disconnectAction;
             carConnection = new CarConnection(this, () -> {
-                if (AndroidAutoDisconnectAction.STOP==disconnectAction) {
+                if (AndroidAutoDisconnectAction.STOP==action) {
                     stopForegroundService();
-                } else if (AndroidAutoDisconnectAction.PAUSE==disconnectAction) {
+                } else if (AndroidAutoDisconnectAction.PAUSE==action) {
+                    // Android has already moved the audio from Android Auto to the speaker by now (it can take a
+                    // second to see the session end): stop the output before LMS's pause comes back
+                    Library library = lib;
+                    if (null!=library && library.isPlaying()) {
+                        Utils.debug("Android Auto disconnected while playing, stopping the output at once");
+                        library.stopOutput();
+                    }
                     pausePlayback();
                 }
             });
@@ -378,6 +389,9 @@ public class PlayerService extends MediaBrowserServiceCompat {
         // After AudioFocus has set its session start callback
         if (null!=carConnection) {
             carConnection.start();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                mediaRoute = new MediaRoute(this, this::checkCarSpeaker);
+            }
         }
         if (Prefs.get(this).getBoolean(Prefs.PAUSE_ON_OUTPUT_DISCONNECT_KEY, Prefs.DEFAULT_PAUSE_ON_OUTPUT_DISCONNECT)) {
             registerNoisyReceiver();
@@ -561,6 +575,23 @@ public class PlayerService extends MediaBrowserServiceCompat {
         }
     }
 
+    // During an Android Auto session media should go to the car: Android Auto captures it for as long as the session
+    // runs. If it would go to the phone's speaker while a session runs and this player plays (e.g. the car was
+    // switched off right after a short start while a controller resumed playback), stop the output and pause.
+    // Not with the disconnect action set to none, where playback is meant to go on on the phone.
+    private void checkCarSpeaker() {
+        Library library = lib;
+        CarConnection connection = carConnection;
+        MediaRoute route = mediaRoute;
+        if (null==library || !library.isPlaying() || null==connection || 0==connection.connectedSince() ||
+                null==route || AndroidAutoDisconnectAction.NONE==disconnectAction || !route.goesToSpeaker()) {
+            return;
+        }
+        Utils.info("Android Auto is connected but media would play on the phone's speaker: pausing");
+        library.stopOutput();
+        pausePlayback();
+    }
+
     private void pausePlayback() {
         cancelPendingResume();
         if (null!=lib) {
@@ -596,6 +627,10 @@ public class PlayerService extends MediaBrowserServiceCompat {
                 audioFocus.release();
                 audioFocus = null;
             }
+            if (null!=mediaRoute) {
+                mediaRoute.release();
+                mediaRoute = null;
+            }
             if (null!=carConnection) {
                 carConnection.release();
                 carConnection = null;
@@ -629,6 +664,9 @@ public class PlayerService extends MediaBrowserServiceCompat {
                 } catch (Exception e) {
                     Utils.error("Failed to handle audio focus", e);
                 }
+            }
+            if (playing) {
+                checkCarSpeaker();
             }
             NowPlaying np = nowPlaying;
             if (null!=np) {
