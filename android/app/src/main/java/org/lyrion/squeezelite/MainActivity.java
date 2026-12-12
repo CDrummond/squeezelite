@@ -26,13 +26,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 
@@ -63,7 +61,8 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         SharedPreferences prefs = Prefs.get(this);
-        if (prefs.getBoolean(Prefs.START_SERVICE_KEY, Prefs.DEFAULT_START_SERVICE) && canStartPlayer()) {
+        // The player runs without the notification permission too (PlayerService starts in the foreground either way)
+        if (prefs.getBoolean(Prefs.START_SERVICE_KEY, Prefs.DEFAULT_START_SERVICE)) {
             Intent intent = getIntent();
             boolean askedToStartPlayer = null!=intent && intent.getBooleanExtra(START_PLAYER_EXTRA, false);
             boolean alreadyRunning = Utils.isPlayerRunning(this);
@@ -101,11 +100,12 @@ public class MainActivity extends AppCompatActivity {
             if (Utils.isPlayerRunning(this)) {
                 stopPlayer();
             } else {
-                if (!canStartPlayer()) {
+                // Ask for the notification permission, but start anyway: once denied for good, Android doesn't
+                // show the request again, and the player doesn't need it to run
+                if (!notificationAllowed()) {
                     ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, PERMISSION_POST_NOTIFICATIONS);
-                } else {
-                    startPlayer();
                 }
+                startPlayer();
             }
         });
         playerReceiver = new PlayerReceiver();
@@ -130,17 +130,6 @@ public class MainActivity extends AppCompatActivity {
         controlWidgets();
     }
 
-    @Override
-    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
-        if (requestCode == PERMISSION_POST_NOTIFICATIONS) {
-            if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startPlayer();
-            }
-            return;
-        }
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-    }
-
     private void startPlayer() {
         Utils.debug("Start player service");
         startService(new Intent(MainActivity.this, PlayerService.class));
@@ -163,7 +152,7 @@ public class MainActivity extends AppCompatActivity {
         settingsButton.setEnabled(!running);
     }
 
-    private boolean canStartPlayer() {
+    private boolean notificationAllowed() {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || Utils.notificationAllowed(this, PlayerService.NOTIFICATION_CHANNEL_ID);
     }
 }
