@@ -65,4 +65,6 @@
     <string name="pause_on_android_auto_disconnect_summary">Pause playback when an Android Auto session ends. If Android Auto auto-start is enabled, the player stops instead</string>
     <string name="android_auto_playback_only">Squeezelite is for playback only.</string>
     <string name="android_auto_browse_hint">Browse music using a Lyrion controller.</string>
+    <string name="player_mac">Player MAC address</string>
+    <string name="invalid_mac">Invalid MAC address (expected format xx:xx:xx:xx:xx:xx)</string>
 </resources>

@@ -53,8 +53,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import io.github.muddz.styleabletoast.StyleableToast;
 
@@ -229,7 +231,29 @@ public class SettingsActivity extends AppCompatActivity {
                 }
             }
 
+            final EditTextPreference macPref = getPreferenceManager().findPreference(Prefs.PLAYER_MAC_KEY);
+            if (macPref != null) {
+                final Pattern macPattern = Pattern.compile("^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$");
+                macPref.setOnPreferenceChangeListener((preference, newValue) -> {
+                    String candidate = newValue == null ? "" : newValue.toString().trim().toLowerCase(Locale.ROOT);
+                    if (!macPattern.matcher(candidate).matches()) {
+                        if (getContext() != null) {
+                            StyleableToast.makeText(getContext(), getString(R.string.invalid_mac), Toast.LENGTH_SHORT, R.style.toast).show();
+                        }
+                        return false;
+                    }
+                    if (!candidate.equals(newValue.toString())) {
+                        macPref.setText(candidate);
+                        macPref.setSummary(candidate);
+                        return false;
+                    }
+                    macPref.setSummary(candidate);
+                    return true;
+                });
+            }
+
             updateSummary(Prefs.PLAYER_NAME_KEY);
+            updateSummary(Prefs.PLAYER_MAC_KEY);
             updateSummary(Prefs.VOLUME_CONTROL_KEY);
             updateSummary(Prefs.INITIAL_CONNECTION_TIMEOUT_KEY);
             updateSummary(Prefs.CONNECTION_LOST_TIMEOUT_KEY);
