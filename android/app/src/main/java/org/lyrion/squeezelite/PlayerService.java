@@ -33,6 +33,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.media.AudioManager;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -78,6 +79,7 @@ public class PlayerService extends MediaBrowserServiceCompat {
     private NotificationManagerCompat notificationManager;
     private final Handler handler;
     private PowerManager.WakeLock wakeLock = null;
+    private WifiManager.WifiLock wifiLock = null;
     private Library lib = null;
     private static final String MEDIA_ROOT_ID = "root";
     private static final String MEDIA_INFO_ID = "info";
@@ -350,11 +352,16 @@ public class PlayerService extends MediaBrowserServiceCompat {
         if (Prefs.get(this).getBoolean(Prefs.USE_WAKE_LOCK_KEY, Prefs.DEFAULT_USE_WAKE_LOCK)) {
             if (null==wakeLock) {
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Squeezelite:player");
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Squeezelite:player");
+                }
             }
-            if (null!=wakeLock) {
+            if (null!=wakeLock && !wakeLock.isHeld()) {
                 wakeLock.acquire();
             }
+        }
+        if (Prefs.get(this).getBoolean(Prefs.USE_WIFI_LOCK_KEY, Prefs.DEFAULT_USE_WIFI_LOCK)) {
+            acquireWifiLock();
         }
         sendStatus(true);
         if (!Utils.isEmpty(playerName)) {
@@ -614,9 +621,15 @@ public class PlayerService extends MediaBrowserServiceCompat {
                 return;
             }
             if (null!=wakeLock) {
-                wakeLock.release();
+                try {
+                    if (wakeLock.isHeld()) {
+                        wakeLock.release();
+                    }
+                } catch (Exception ignored) {
+                }
                 wakeLock = null;
             }
+            releaseWifiLock();
             sendStatus(false);
             stopTerminateTimer();
             if (null!=nowPlaying) {
@@ -677,6 +690,39 @@ public class PlayerService extends MediaBrowserServiceCompat {
 
     public void trackChanged() {
         updateNotification();
+    }
+
+    private void acquireWifiLock() {
+        try {
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                            ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                            : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    wifiLock = wm.createWifiLock(mode, "Squeezelite:wifi");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+                Utils.debug("WifiLock acquired");
+            }
+        } catch (Exception e) {
+            Utils.warn("Failed to acquire WifiLock", e);
+        }
+    }
+
+    private void releaseWifiLock() {
+        if (wifiLock != null) {
+            try {
+                if (wifiLock.isHeld()) {
+                    wifiLock.release();
+                }
+            } catch (Exception ignored) {
+            }
+            wifiLock = null;
+        }
     }
 
     private void sendStatus(boolean running) {
