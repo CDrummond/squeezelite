@@ -28,6 +28,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 
 import java.util.Set;
@@ -148,12 +150,18 @@ public class CommandReceiver extends BroadcastReceiver {
 
     private void startOnBoot(Context context) {
         int delay = Utils.toInt(Prefs.get(context).getString(Prefs.START_ON_BOOT_DELAY_KEY, Prefs.DEFAULT_START_ON_BOOT_DELAY), 0);
-        if (delay>0 && delay<=60) {
-            Utils.debug("Sleeping for " + delay + " seconds");
-            try {
-                Thread.sleep(delay*1000);
-            } catch (InterruptedException ignored) {
-            }
+        if (delay > 0 && delay <= 60) {
+            Utils.debug("Scheduling delayed start for " + delay + " seconds");
+            final PendingResult pendingResult = goAsync();
+            final Context appContext = context.getApplicationContext();
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                    startService(appContext);
+                } finally {
+                    pendingResult.finish();
+                }
+            }, delay * 1000L);
+            return;
         }
         startService(context);
     }
