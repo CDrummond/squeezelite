@@ -120,6 +120,12 @@
             app:singleLineTitle="false"/>
         <SwitchPreferenceCompat
             app:iconSpaceReserved="false"
+            app:key="use_wifi_lock"
+            app:summary="@string/use_wifi_lock_summary"
+            app:title="@string/use_wifi_lock"
+            app:singleLineTitle="false"/>
+        <SwitchPreferenceCompat
+            app:iconSpaceReserved="false"
             app:key="start_on_boot"
             app:summary="@string/start_on_boot_summary"
             app:title="@string/start_on_boot"

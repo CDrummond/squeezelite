@@ -37,6 +37,7 @@ public class Prefs {
     public static final String PLAYER_MAC_KEY = "mac";
     public static final String START_SERVICE_KEY = "start_service";
     public static final String USE_WAKE_LOCK_KEY = "use_wake_lock";
+    public static final String USE_WIFI_LOCK_KEY = "use_wifi_lock";
     public static final String VOLUME_CONTROL_KEY = "volume_control";
     public static final String CONNECTION_LOST_TIMEOUT_KEY = "connection_lost_timeout";
     public static final String INITIAL_CONNECTION_TIMEOUT_KEY = "initial_connection_timeout";
@@ -75,6 +76,7 @@ public class Prefs {
     public static final String DEFAULT_INITIAL_CONNECTION_TIMEOUT = "0";
     public static boolean DEFAULT_START_SERVICE = false;
     public static boolean DEFAULT_USE_WAKE_LOCK = false;
+    public static boolean DEFAULT_USE_WIFI_LOCK = false;
     public static String DEFAULT_VOLUME_CONTROL = VOLUME_CONTROL_SYNCHRONIZED;
     public static boolean DEFAULT_RESTORE_VOLUME = true;
     public static String DEFAULT_MAX_BITRATE = "-1";
@@ -121,6 +123,12 @@ public class Prefs {
                 editor = sharedPreferences.edit();
             }
             editor.putBoolean(USE_WAKE_LOCK_KEY, DEFAULT_USE_WAKE_LOCK);
+        }
+        if (!sharedPreferences.contains(USE_WIFI_LOCK_KEY)) {
+            if (null==editor) {
+                editor = sharedPreferences.edit();
+            }
+            editor.putBoolean(USE_WIFI_LOCK_KEY, Utils.isTvDevice(context) || DEFAULT_USE_WIFI_LOCK);
         }
         if (!sharedPreferences.contains(VOLUME_CONTROL_KEY)) {
             if (null==editor) {
