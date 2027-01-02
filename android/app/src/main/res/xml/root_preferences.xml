@@ -48,6 +48,12 @@
             app:summary=""
             app:title="@string/player_name"
             app:singleLineTitle="false"/>
+        <EditTextPreference
+            app:iconSpaceReserved="false"
+            app:key="mac"
+            app:summary=""
+            app:title="@string/player_mac"
+            app:singleLineTitle="false"/>
         <ListPreference
             android:entries="@array/volume"
             android:entryValues="@array/volumeAlias"
